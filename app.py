@@ -27,7 +27,7 @@ def update_dates(period):
     elif period == '5A':
         st.session_state['start_date'] = (today - pd.DateOffset(years=5)).date()
 
-# Inicializar session_state para as datas
+# Inicializar session_state
 if 'start_date' not in st.session_state:
     st.session_state['start_date'] = pd.to_datetime("2023-01-01").date()
 if 'end_date' not in st.session_state:
@@ -35,6 +35,38 @@ if 'end_date' not in st.session_state:
 
 # --- Interface Principal ---
 st.title("📊 Impacto de Dias Extremos (Resultado em BRL)")
+
+# --- CONTROLES DA SIMULAÇÃO (AGORA NA ÁREA PRINCIPAL) ---
+# Container com fundo sutil para destacar os controles
+with st.container():
+    # Divisão: 3 partes para o slider, 1 parte para o toggle
+    col_slider, col_toggle = st.columns([3, 1], gap="large")
+
+    with col_slider:
+        days_to_remove = st.slider(
+            "Quantidade de dias a remover",
+            min_value=1,
+            max_value=50,
+            value=10,
+            help="Número de pregões extremos que serão 'zerados' da série histórica."
+        )
+
+    with col_toggle:
+        # Espaçamento para alinhar visualmente com o slider
+        st.write("") 
+        # Toggle para alternar entre Melhores e Piores
+        # Se True (Ativado) -> Remove Piores. Se False (Desativado) -> Remove Melhores.
+        remove_worst = st.toggle("Remover Piores Dias?", value=False)
+        
+        # Feedback visual imediato do modo selecionado
+        if remove_worst:
+            st.caption("Modo: **Gestão de Risco** (Remove quedas)")
+            remove_mode = "Piores Dias"
+        else:
+            st.caption("Modo: **Custo de Oportunidade** (Remove altas)")
+            remove_mode = "Melhores Dias"
+
+st.markdown("---")
 
 # --- Sidebar ---
 st.sidebar.header("1. Configuração do Ativo")
@@ -52,39 +84,31 @@ moeda_origem = st.sidebar.selectbox(
 
 st.sidebar.markdown("---")
 st.sidebar.header("2. Período da Análise")
+st.sidebar.caption("Períodos pré-definidos:")
 
-# Botões de Período Rápido
-c1, c2, c3, c4 = st.sidebar.columns(4)
-c1.button("1M", on_click=update_dates, args=('1M',))
-c2.button("3M", on_click=update_dates, args=('3M',))
-c3.button("6M", on_click=update_dates, args=('6M',))
-c4.button("YTD", on_click=update_dates, args=('YTD',))
+# --- BOTÕES DE DATA (SIDEBAR) ---
+# Linha 1: 3 colunas
+c1, c2, c3 = st.sidebar.columns(3)
+c1.button("1M", on_click=update_dates, args=('1M',), width="stretch")
+c2.button("3M", on_click=update_dates, args=('3M',), width="stretch")
+c3.button("6M", on_click=update_dates, args=('6M',), width="stretch")
 
-c5, c6, c7, c8 = st.sidebar.columns(4)
-c5.button("1A", on_click=update_dates, args=('1A',))
-c6.button("3A", on_click=update_dates, args=('3A',))
-c7.button("5A", on_click=update_dates, args=('5A',))
+# Linha 2: 3 colunas
+c4, c5, c6 = st.sidebar.columns(3)
+c4.button("1A", on_click=update_dates, args=('1A',), width="stretch")
+c5.button("3A", on_click=update_dates, args=('3A',), width="stretch")
+c6.button("5A", on_click=update_dates, args=('5A',), width="stretch")
+
+# Linha 3: 1 botão ocupando a largura total
+st.sidebar.button("YTD", on_click=update_dates, args=('YTD',), width="stretch")
+# -------------------------------
 
 # Inputs de Data Manuais
+st.sidebar.markdown("") 
 start_date = st.sidebar.date_input("Data Inicial", key='start_date')
 end_date = st.sidebar.date_input("Data Final", key='end_date')
 
-st.sidebar.markdown("---")
-st.sidebar.header("3. Simulação")
-
-remove_mode = st.sidebar.radio(
-    "O que remover?",
-    ("Melhores Dias (Perda de Oportunidade)", "Piores Dias (Gestão de Risco)")
-)
-
-days_to_remove = st.sidebar.slider(
-    "Quantidade de dias a remover",
-    min_value=1,
-    max_value=50,
-    value=10
-)
-
-# --- Lógica de Processamento (Cálculo Automático) ---
+# --- Lógica de Processamento ---
 if ticker:
     try:
         # 1. Download do Ativo
@@ -103,7 +127,6 @@ if ticker:
             # 2. Conversão para BRL se necessário
             if moeda_origem != "BRL":
                 with st.spinner(f'Convertendo {moeda_origem} para BRL...'):
-                    # Tickers de câmbio no Yahoo: USDBRL=X ou EURBRL=X trazem quanto 1 moeda vale em BRL
                     cambio_ticker = f"{moeda_origem}BRL=X"
                     df_cambio = yf.download(cambio_ticker, start=st.session_state['start_date'], end=st.session_state['end_date'], progress=False)
                     
@@ -112,7 +135,6 @@ if ticker:
                     
                     col_cambio = 'Adj Close' if 'Adj Close' in df_cambio.columns else 'Close'
                     
-                    # Merge e Conversão: Preço em BRL = Preço Original * Taxa de Câmbio
                     df = df.join(df_cambio[col_cambio].rename('Taxa_Cambio'), how='left')
                     df['Taxa_Cambio'] = df['Taxa_Cambio'].ffill()
                     df['Preco_BRL'] = df['Preco_Original'] * df['Taxa_Cambio']
@@ -128,14 +150,14 @@ if ticker:
             dias_calc = min(days_to_remove, len(df) // 2)
 
             # Identificar dias extremos
-            if "Melhores" in remove_mode:
-                extremos = df.nlargest(dias_calc, 'Retorno_Diario')
-                label_mod = f"Sem os {dias_calc} Melhores Dias"
-                cor_grafico = "#FF4B4B" # Vermelho
-            else:
+            if remove_worst: # Se Toggle True -> Remove Piores
                 extremos = df.nsmallest(dias_calc, 'Retorno_Diario')
                 label_mod = f"Sem os {dias_calc} Piores Dias"
-                cor_grafico = "#00CC96" # Verde
+                cor_grafico = "#00CC96" # Verde (Melhora o resultado)
+            else: # Se Toggle False -> Remove Melhores
+                extremos = df.nlargest(dias_calc, 'Retorno_Diario')
+                label_mod = f"Sem os {dias_calc} Melhores Dias"
+                cor_grafico = "#FF4B4B" # Vermelho (Piora o resultado)
 
             # Simular remoção (zera o retorno naqueles dias)
             df['Retorno_Modificado'] = df['Retorno_Diario'].copy()
@@ -164,7 +186,7 @@ if ticker:
             fig.add_trace(go.Scatter(
                 x=df.index, y=df['Acumulado_Original'],
                 mode='lines', name='Estratégia Buy & Hold (BRL)',
-                line=dict(color='white', width=1.5, dash='dot')
+                line=dict(color='gray', width=2, dash='dot')
             ))
             
             # Linha Modificada
@@ -185,7 +207,6 @@ if ticker:
                 title=f"Impacto da remoção de dias no retorno de {ticker} (Convertido para BRL)",
                 xaxis_title="Data",
                 yaxis_title="Fator de Multiplicação (R$)",
-                template="plotly_dark",
                 hovermode="x unified",
                 legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1)
             )
@@ -195,7 +216,7 @@ if ticker:
             with st.expander("Detalhamento dos dias removidos"):
                 tab_show = extremos[['Preco_BRL', 'Retorno_Diario']].copy()
                 tab_show.columns = ['Preço em BRL', 'Retorno no Dia']
-                tab_show['Retorno no Dia'] = tab_show['Retorno_Dia n-1' if False else 'Retorno no Dia'].apply(lambda x: f"{x*100:.2f}%")
+                tab_show['Retorno no Dia'] = tab_show['Retorno no Dia'].apply(lambda x: f"{x*100:.2f}%")
                 tab_show['Preço em BRL'] = tab_show['Preço em BRL'].apply(lambda x: f"R$ {x:.2f}")
                 st.table(tab_show.sort_values('Retorno no Dia', ascending=False))
 
